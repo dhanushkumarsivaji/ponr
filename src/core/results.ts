@@ -6,7 +6,7 @@ import { listAllAttempts, listAttempts } from './attempts';
 import { buildRows, resultsHashes, writeLedger } from './ledger';
 import { readJson, writeFileAtomic, writeJsonAtomic } from './fsio';
 import { sha256Bytes, sha256Canonical, sha256File } from './hash';
-import { attemptDir, checkpointsPath, loadBatch, loadCaption, loadCapture, loadFrozenProtocol, loadOracle, protocolShaPath } from './layout';
+import { attemptDir, checkpointsPath, loadBatch, loadCaption, loadCapture, loadTrialInput, loadFrozenProtocol, loadOracle, protocolShaPath } from './layout';
 import { LIMITATIONS } from './limitations';
 import type { Run } from './runDir';
 import { Checkpoint } from './schemas/result';
@@ -64,6 +64,10 @@ export function validateRun(run: Run): ValidationFailure[] {
   const counted = all.filter((a) => a.status !== 'PLANNED' && a.batchId !== 'PILOT').length;
   if (latest && counted > latest.cumulativeAttemptCap) add('-', `counted attempts ${counted} exceed cap ${latest.cumulativeAttemptCap}`);
   if (!latest && counted > 0) add('-', 'attempts exist without any authorization');
+  if (protocol.syntheticExploratory && (counted > protocol.syntheticExploratory.attemptCap ||
+      all.some((a) => a.sourceMode !== 'live' || a.provider !== 'reactor' || a.attemptNumber > 1))) {
+    add('-', 'synthetic exploratory generation exceeded its live-only single-attempt design');
+  }
   const okModes: Record<string, string[]> = { live: ['live', 'live-manual'], mock: ['mock'], replay: ['replay'] };
   for (const b of protocol.batches) {
     const batch = loadBatch(run, b.batchId);
@@ -71,8 +75,8 @@ export function validateRun(run: Run): ValidationFailure[] {
     const shaFile = run.path('batches', `${b.batchId}.sha256`);
     if (!existsSync(shaFile) || readFileSync(shaFile, 'utf8').trim() !== sha256Canonical(batch)) add('-', `batch ${b.batchId} hash mismatch`);
     for (const t of batch.trials) {
-      const cap = loadCapture(run, t.angleId); const cc = loadCaption(run, t.trialId);
-      if (!cap || sha256Canonical(cap) !== t.captureSha256) add(t.trialId, 'capture record differs from frozen batch');
+      const cap = loadTrialInput(run, protocol, t.angleId); const cc = loadCaption(run, t.trialId);
+      if (!cap || sha256Canonical(cap) !== t.captureSha256) add(t.trialId, 'conditioning record differs from frozen batch');
       if (!cap || cap.startImageSha256 !== t.startImageSha256 || (cap && sha256File(run.path(cap.startImagePath)) !== t.startImageSha256)) add(t.trialId, 'start image differs from frozen batch');
       if (!cc || cc.serializedSha256 !== t.captionSha256) add(t.trialId, 'caption differs from frozen batch');
     }
@@ -160,15 +164,16 @@ export function pitchData(run: Run): Record<string, unknown> {
   const protocol = loadFrozenProtocol(run);
   const data = {
     runId: run.info.runId, mode: run.info.mode,
+    ...(protocol.syntheticExploratory ? { inputProvenance: protocol.syntheticExploratory.provenance } : {}),
     box: { widthCm: protocol.box.widthCm, heightCm: protocol.box.heightCm }, thresholdDeg: protocol.thresholdDeg, thresholdIntervalDeg: protocol.thresholdIntervalDeg,
-    oracle: loadOracle(run).map((o) => ({ angleId: o.angleId, signedMeasuredAngleDeg: o.signedMeasuredAngleDeg, angleIntervalDeg: o.angleIntervalDeg, reference: o.reference })),
+    oracle: loadOracle(run).map((o) => ({ angleId: o.angleId, ...(o.angleSource ? { signedControlledAngleDeg: o.signedMeasuredAngleDeg } : { signedMeasuredAngleDeg: o.signedMeasuredAngleDeg }), angleIntervalDeg: o.angleIntervalDeg, reference: o.reference })),
     authorizedTier: { attemptCap: summary.attempts.authorizedCap, countedAttempts: summary.attempts.counted },
     counts: summary.trialLevel, primary: summary.primary, contradictionStretch: summary.contradictionStretch ?? null, reasonerCaption: summary.reasonerCaption ?? null,
     hashes: summary.hashes, protocolSha256: readFileSync(protocolShaPath(run), 'utf8').trim(),
     note: run.info.mode === 'live' ? 'Counts as n of N with named denominators. No percentages.' : `MOCK RUN: these numbers validate the harness only. They are not FastPAN2 results and must not be quoted.`,
   };
-  // Only live runs may write the real docs/pitch folder; mock and replay output stays inside the run.
-  if (run.info.mode === 'live') {
+  // Keep synthetic exploratory, mock and replay pitch output inside their run.
+  if (run.info.mode === 'live' && !protocol.syntheticExploratory) {
     const dir = join(docsDir(), 'pitch');
     mkdirSync(dir, { recursive: true });
     writeJsonAtomic(join(dir, 'pitch-data.json'), data);

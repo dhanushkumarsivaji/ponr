@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { loadCaption, loadCapture, loadFrozenProtocol, loadOracleFile, loadBatch, protocolDraftPath, protocolPath, protocolShaPath, batchPath, batchShaPath } from './layout';
+import { loadCaption, loadFrozenProtocol, loadTrialInput, loadOracleFile, loadBatch, protocolDraftPath, protocolPath, protocolShaPath, batchPath, batchShaPath } from './layout';
 import { readJson, writeFileAtomic, writeJsonAtomic } from './fsio';
 import { sha256Canonical, sha256File } from './hash';
 import { DECISION_LOGIC_VERSION } from './compare';
@@ -10,6 +10,7 @@ import { planAngles, thresholdDeg, thresholdIntervalDeg, boxToDims } from './phy
 import type { Run } from './runDir';
 import { Batch, Protocol, ProviderFacts, type PlannedSlot } from './schemas/protocol';
 import { ALL_ASSUMPTIONS, BoxSpec, type AngleId, type BatchId, type Condition } from './schemas/common';
+import { generateSyntheticStarts, SYNTHETIC_BOX, SYNTHETIC_SCENE, syntheticOracle } from './syntheticExploratory';
 import { parseBaseScene } from '../captions/build';
 import { neutralRequestSha256, templatesSha256 } from '../captions/templates';
 import { RUBRIC_VERSION, rubricSha256 } from '../eval/rubric';
@@ -33,7 +34,10 @@ const PLAN: Array<{ batch: BatchId; group: PlannedSlot['group']; items: Array<[C
   { batch: 'B3', group: 'CONTRADICTION_STRETCH', items: [['CONTRADICTORY', 'A1'], ['CONTRADICTORY', 'A4']] },
 ];
 
-export interface InitOpts { deltaDeg: number; durationSec: number; seeds?: number[]; settings?: Record<string, string | number | boolean>; providerFactsOverride?: ProviderFacts }
+export const baseScenePath = (run: Run, protocol: Protocol): string =>
+  protocol.syntheticExploratory ? run.path('base_scene.json') : resolve(experimentDir(), 'base_scene.json');
+
+export interface InitOpts { syntheticExploratory?: boolean; deltaDeg: number; durationSec: number; seeds?: number[]; settings?: Record<string, string | number | boolean>; providerFactsOverride?: ProviderFacts }
 
 export function loadProviderFacts(run: Run, override?: ProviderFacts): ProviderFacts {
   if (override) return ProviderFacts.parse(override);
@@ -49,12 +53,20 @@ export function loadProviderFacts(run: Run, override?: ProviderFacts): ProviderF
 
 export function initProtocol(run: Run, o: InitOpts): Protocol {
   if (existsSync(protocolDraftPath(run)) || existsSync(protocolPath(run))) throw new Error('protocol already initialised');
-  const box = BoxSpec.parse(readJson<unknown>(resolve(experimentDir(), 'box.json')));
-  if (run.info.mode !== 'mock' && /SYNTHETIC/i.test(`${box.massNote} ${box.measurementMethod}`)) throw new Error('experiment/box.json is a SYNTHETIC example; a non-mock run needs the real measured box');
+  const synthetic = o.syntheticExploratory === true;
+  if (synthetic && (run.info.mode !== 'live' || o.deltaDeg !== 5 || o.durationSec !== 5 ||
+      (o.seeds !== undefined && (o.seeds.length !== 1 || o.seeds[0] !== 1000)))) {
+    throw new Error('synthetic exploratory protocol needs live mode, delta 5, duration 5 and seed 1000');
+  }
+  const box = synthetic ? SYNTHETIC_BOX : BoxSpec.parse(readJson<unknown>(resolve(experimentDir(), 'box.json')));
+  if (!synthetic && run.info.mode !== 'mock' && /SYNTHETIC/i.test(`${box.massNote} ${box.measurementMethod}`)) throw new Error('experiment/box.json is a SYNTHETIC example; a non-mock run needs the real measured box');
   const th = thresholdDeg(box.widthCm, box.heightCm);
   const targets = planAngles(th, o.deltaDeg);
   const provider = loadProviderFacts(run, o.providerFactsOverride);
-  const seeds = o.seeds ?? (provider.seedSupported === true ? [1000] : []);
+  if (synthetic && (provider.name !== 'reactor' || provider.model !== 'reactor/fast-pan2' || provider.path !== 'HTTP_CLIP')) {
+    throw new Error('synthetic exploratory protocol requires the Reactor FastPAN2 HTTP clip provider');
+  }
+  const seeds = synthetic ? [1000] : o.seeds ?? (provider.seedSupported === true ? [1000] : []);
   if (run.info.mode === 'live' && provider.name === 'reactor' && provider.model === 'reactor/fast-pan2' && provider.path === 'HTTP_CLIP') {
     if (!Number.isInteger(o.durationSec) || o.durationSec < 5 || o.durationSec > 20) throw new Error('FastPAN2 clip duration must be a whole number from 5 to 20 seconds');
     if (seeds.length === 0 || seeds.some((seed) => !Number.isSafeInteger(seed) || seed < 0)) throw new Error('FastPAN2 requires a non-negative integer seed');
@@ -62,15 +74,19 @@ export function initProtocol(run: Run, o: InitOpts): Protocol {
   const slots: PlannedSlot[] = [];
   const batches: Protocol['batches'] = [];
   for (const b of PLAN) {
+    if (synthetic && b.group !== 'PRIMARY') continue;
     const ids: string[] = [];
-    b.items.forEach(([condition, angleId], i) => {
+    const items = synthetic ? b.items.filter(([, angle]) => angle === 'A1' || angle === 'A4') : b.items;
+    items.forEach(([condition, angleId], i) => {
       const trialId = opaqueId();
       ids.push(trialId);
       slots.push({ trialId, batchId: b.batch, group: b.group, condition, angleId, ...(seeds[0] !== undefined ? { seed: seeds[0] } : {}), order: i + 1 });
     });
-    batches.push({ batchId: b.batch, trialIds: ids, defaultSpareAttempts: b.batch === 'B1A' ? 1 : 2 });
+    batches.push({ batchId: b.batch, trialIds: ids, defaultSpareAttempts: synthetic ? 0 : b.batch === 'B1A' ? 1 : 2 });
   }
   const proto: Protocol = {
+    ...(synthetic ? { syntheticExploratory: generateSyntheticStarts(run) } :
+      run.info.mode === 'live' ? { captureProtocolVersion: 2 as const } : {}),
     schemaVersion: 1, runId: run.info.runId, mode: run.info.mode, box, thresholdDeg: th, thresholdIntervalDeg: thresholdIntervalDeg(boxToDims(box)),
     deltaDeg: o.deltaDeg, targetAngleDeg: { A1: targets[0], A2: targets[1], A3: targets[2], A4: targets[3] }, clipDurationSec: o.durationSec, seeds,
     generationSettings: o.settings ?? {}, tolerances: DEFAULT_TOLERANCES, requiredAssumptions: [...ALL_ASSUMPTIONS],
@@ -78,6 +94,7 @@ export function initProtocol(run: Run, o: InitOpts): Protocol {
     rubricVersion: RUBRIC_VERSION, decisionLogicVersion: DECISION_LOGIC_VERSION, provider, slots, batches,
   };
   Protocol.parse(proto);
+  if (synthetic) writeJsonAtomic(baseScenePath(run, proto), parseBaseScene(SYNTHETIC_SCENE));
   writeJsonAtomic(protocolDraftPath(run), proto);
   return proto;
 }
@@ -92,7 +109,12 @@ export function freezeProtocol(run: Run, by: string[]): { protocol: Protocol; sh
   if (names.length < 2) throw new Error('freezing needs two distinct names (both owners)');
   if (!existsSync(protocolDraftPath(run))) throw new Error('no draft protocol: run `protocol init`');
   const draft = readJson(protocolDraftPath(run), Protocol);
-  const scenePath = resolve(experimentDir(), 'base_scene.json');
+  const scenePath = baseScenePath(run, draft);
+  if (draft.syntheticExploratory) {
+    for (const start of Object.values(draft.syntheticExploratory.starts)) {
+      if (sha256File(run.path(start.startImagePath)) !== start.startImageSha256) throw new Error('synthetic start image differs from the draft');
+    }
+  }
   if (!existsSync(scenePath)) throw new Error('experiment/base_scene.json is missing');
   parseBaseScene(readJson<unknown>(scenePath)); // validates and lints; throws CAPTION_OUTCOME_LEAK
   const policy = resolve(vendorDir(), 'pan2', 'system_prompt.md');
@@ -125,7 +147,7 @@ export function freezeBatch(run: Run, o: FreezeBatchOpts): { batch: Batch; sha25
   if (names.length < 2) throw new Error('freezing a batch needs two distinct names');
   const planned = protocol.batches.find((b) => b.batchId === o.batchId);
   if (!planned) throw new Error(`unknown batch ${o.batchId}`);
-  const oracle = loadOracleFile(run);
+  const oracle = protocol.syntheticExploratory ? { entries: syntheticOracle(protocol), warnings: [] } : loadOracleFile(run);
   if (oracle.warnings.length > 0) throw new Error(`oracle has unresolved warnings: ${oracle.warnings.join('; ')}`);
   const excl = o.exclude ?? [];
   for (const e of excl) {
@@ -136,8 +158,16 @@ export function freezeBatch(run: Run, o: FreezeBatchOpts): { batch: Batch; sha25
   const trials: Batch['trials'] = [];
   for (const slot of protocol.slots.filter((s) => s.batchId === o.batchId).sort((a, b) => a.order - b.order)) {
     if (excl.some((e) => e.trialId === slot.trialId)) continue;
-    const cap = loadCapture(run, slot.angleId);
-    if (!cap || !cap.captureValid) throw new Error(`trial ${slot.trialId}: capture for its angle is missing or invalid`);
+    const input = loadTrialInput(run, protocol, slot.angleId);
+    if (!input) throw new Error(`trial ${slot.trialId}: conditioning input is missing`);
+    if ('captureValid' in input) {
+      if (!input.captureValid) throw new Error(`trial ${slot.trialId}: capture for its angle is missing or invalid`);
+      if (Boolean(input.releaseReview) !== (protocol.captureProtocolVersion === 2)) {
+        throw new Error(`trial ${slot.trialId}: capture review does not match the frozen capture protocol version`);
+      }
+    } else if (sha256File(run.path(input.startImagePath)) !== input.startImageSha256) {
+      throw new Error(`trial ${slot.trialId}: synthetic start image differs from the frozen protocol`);
+    }
     const orc = oracle.entries.find((e) => e.angleId === slot.angleId);
     if (!orc || orc.reference === 'UNKNOWN') throw new Error(`trial ${slot.trialId}: oracle reference is missing or UNKNOWN`);
     const cap2 = loadCaption(run, slot.trialId);
@@ -147,7 +177,7 @@ export function freezeBatch(run: Run, o: FreezeBatchOpts): { batch: Batch; sha25
     if (cap2.condition === 'REASONER' && protocol.hashes.reasonerPolicySha256 === null) throw new Error('REASONER batch needs the vendored policy hash in the protocol');
     trials.push({
       trialId: slot.trialId, condition: slot.condition, angleId: slot.angleId, group: slot.group, ...(slot.seed !== undefined ? { seed: slot.seed } : {}), order: slot.order,
-      captureSha256: sha256Canonical(cap), startImageSha256: cap.startImageSha256, signedMeasuredAngleDeg: orc.signedMeasuredAngleDeg, angleIntervalDeg: orc.angleIntervalDeg,
+      captureSha256: sha256Canonical(input), startImageSha256: input.startImageSha256, signedMeasuredAngleDeg: orc.signedMeasuredAngleDeg, angleIntervalDeg: orc.angleIntervalDeg,
       reference: orc.reference, referenceReason: orc.referenceReason, captionSha256: cap2.serializedSha256, captionStatedOutcome: cap2.statedOutcome,
     });
   }

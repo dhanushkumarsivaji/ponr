@@ -174,7 +174,7 @@ No model calls. Run npm run typecheck and npm test, show output, and STOP.
 
 ### 6.2 Human procedure
 
-1. **Film** all four angles in one session, three takes each, following `docs/CAPTURE_PROTOCOL.md`. Hold still one second, lift the fingertip straight up.
+1. **Film** all four angles in one session, three takes each, following `docs/CAPTURE_PROTOCOL.md`. Hold still one second, then lift all supporting fingertips straight up and clear of the box.
 2. **Register and measure A4.** Use `tools/measure.html` on the start, before and after frames. Complete `capture.input.json`.
 3. **Check and compute.** `capture check`, then `oracle`. The real outcome must equal the reference.
 4. **Write `experiment/base_scene.json`** from spec Appendix C.1. No angle value, no stability word.

@@ -5,9 +5,10 @@ import { buildReading, type ReadingArgs } from './angle';
 import { angularVelocityEstimate, freeMotionCheck, stillnessCheck } from './captureChecks';
 import { ensureDir, readJson, writeFileAtomic, writeJsonAtomic } from './fsio';
 import { sha256File } from './hash';
-import { captureDir, loadCapture, loadProtocolAny, oraclePath } from './layout';
+import { captureDir, captureProtocolVersion, loadCapture, loadProtocolAny, oraclePath, protocolDraftPath, protocolPath } from './layout';
 import { binaryAvailable, extractAndCropFrame } from './media';
 import { experimentDir } from './protocolOps';
+import { syntheticOracle } from './syntheticExploratory';
 import { flipPushDegPerSec, referenceOutcome, boxToDims, thresholdDeg, thresholdIntervalDeg } from './physics';
 import { syntheticBoxPng } from './png';
 import type { Run } from './runDir';
@@ -30,6 +31,9 @@ export interface CaptureAddArgs { angleId: AngleId; recording?: string; fps: num
 
 export function captureAdd(run: Run, a: CaptureAddArgs): { startImagePath: string; sha: string } {
   if (existsSync(draftPath(run, a.angleId))) throw new Error(`capture ${a.angleId} already registered`);
+  const protocol = existsSync(protocolPath(run)) || existsSync(protocolDraftPath(run)) ? loadProtocolAny(run).protocol : null;
+  if (protocol?.syntheticExploratory) throw new Error('synthetic exploratory runs use rendered starts, not physical capture registration');
+  const amended = captureProtocolVersion(run) === 2;
   const dir = captureDir(run, a.angleId);
   ensureDir(dir);
   const offsetMs = a.offsetMs ?? 100;
@@ -55,6 +59,7 @@ export function captureAdd(run: Run, a: CaptureAddArgs): { startImagePath: strin
   const draft = { schemaVersion: 1 as const, angleId: a.angleId, recordingPath: recPath, recordingSha256: recSha, recordingFps: a.fps, startFrameIndex: a.startFrame, startImagePath: `captures/${a.angleId}/start.png`, startImageSha256: sha256File(`${dir}/start.png`), offsetMs, synthetic: !!a.synthetic };
   writeJsonAtomic(draftPath(run, a.angleId), draft);
   const tmpl: CaptureInput = { schemaVersion: 1, angleId: a.angleId, realObservedOutcome: 'UNKNOWN', realOutcomeLabeledBy: '', surfaceLevelDeg: null, pivotSlipObserved: false, assumptions: ALL_ASSUMPTIONS.map((id) => ({ id, status: 'UNKNOWN' as const, note: '' })) };
+  if (amended) tmpl.releaseReview = { support: 'UNKNOWN', contactCleared: 'UNKNOWN', noPushOrTwist: 'UNKNOWN', note: '' };
   if (!existsSync(inputPath(run, a.angleId))) writeJsonAtomic(inputPath(run, a.angleId), tmpl);
   return { startImagePath: draft.startImagePath, sha: draft.startImageSha256 };
 }
@@ -71,10 +76,17 @@ export function measureCapture(run: Run, angleId: AngleId, role: Role, args: Omi
 const DEFAULT_TOL = 3;
 
 export function captureCheck(run: Run, angleId: AngleId, toleranceDeg = DEFAULT_TOL): CaptureRecord {
+  const amended = captureProtocolVersion(run) === 2;
+  if (amended && toleranceDeg !== DEFAULT_TOL) throw new Error('capture protocol v2 requires the existing 3-degree free-motion tolerance');
   const box = BoxSpec.parse(readJson<unknown>(resolve(experimentDir(), 'box.json')));
   const th = thresholdDeg(box.widthCm, box.heightCm);
   const d = Draft.parse(readJson<unknown>(draftPath(run, angleId)));
   const input = CaptureInput.parse(readJson<unknown>(inputPath(run, angleId)));
+  const review = input.releaseReview;
+  if (!amended && review) throw new Error('capture protocol v2 release review requires a new v2 protocol run');
+  const previous = loadCapture(run, angleId);
+  if (amended && previous && !previous.releaseReview) throw new Error('legacy capture evidence must be preserved; use a new v2 protocol run');
+  if (amended && !review) throw new Error('capture protocol v2 requires a releaseReview in capture.input.json');
   const m = Measurements.parse(readJson<unknown>(measPath(run, angleId)));
   if (!m.start || !m.before || !m.after) throw new Error('measurements for start, before and after are all required');
   const start = m.start;
@@ -85,6 +97,7 @@ export function captureCheck(run: Run, angleId: AngleId, toleranceDeg = DEFAULT_
   if (!(dt > 0)) throw new Error('"after" frame must be later than the start frame');
   const fm = freeMotionCheck({ box, thresholdDeg: th, startAbsDeg: Math.abs(start.signedAngleDeg), afterAbsDeg: Math.abs(m.after.signedAngleDeg), dtSec: dt, toleranceDeg, combinedUncertaintyDeg: start.uncertaintyDeg + m.after.uncertaintyDeg });
   if (fm.result === 'FAIL') reasons.push('FREE_MOTION_FAILED');
+  if (amended && fm.result === 'UNCERTAIN') reasons.push('FREE_MOTION_UNCERTAIN');
   const signOk = box.leanDirection === 'right' ? start.signedAngleDeg > 0 : start.signedAngleDeg < 0;
   if (!signOk) reasons.push('SIGN_OPPOSITE_TO_LEAN_DIRECTION');
   if (input.realOutcomeLabeledBy.trim() === '' ) reasons.push('REAL_OUTCOME_NOT_LABELED');
@@ -105,6 +118,13 @@ export function captureCheck(run: Run, angleId: AngleId, toleranceDeg = DEFAULT_
     if (status === 'SUPPORTED' && note.trim().length < 8) { status = 'UNKNOWN'; note = `${note} [downgraded: SUPPORTED needs a written evidence note]`.trim(); }
     return { id, status, note };
   });
+  if (review) {
+    if (review.contactCleared === 'VIOLATED') reasons.push('CONTACT_NOT_CLEARED');
+    if (review.noPushOrTwist === 'VIOLATED') reasons.push('PUSH_OR_TWIST_OBSERVED');
+    if (review.support === 'UNKNOWN' || review.contactCleared === 'UNKNOWN' ||
+        review.noPushOrTwist === 'UNKNOWN' || review.note.trim().length < 8) reasons.push('RELEASE_REVIEW_UNCERTAIN');
+    if (assumptions.find((a) => a.id === 'PIVOT_FIXED_NO_SLIDE')?.status !== 'SUPPORTED') reasons.push('FIXED_PIVOT_NOT_SUPPORTED');
+  }
   const rec: CaptureRecord = {
     schemaVersion: 1, angleId, targetAngleDeg: 0, recordingPath: d.recordingPath, recordingSha256: d.recordingSha256, recordingFps: d.recordingFps,
     startFrameIndex: d.startFrameIndex, startImagePath: d.startImagePath, startImageSha256: d.startImageSha256, start,
@@ -112,6 +132,7 @@ export function captureCheck(run: Run, angleId: AngleId, toleranceDeg = DEFAULT_
     freeMotion: { after: m.after, expectedChangeDeg: fm.expectedChangeDeg, residualDeg: fm.residualDeg, result: fm.result },
     ...(() => { const v = angularVelocityEstimate(start.signedAngleDeg, m.after.signedAngleDeg, dt, start.uncertaintyDeg); return { angularVelocityDegPerSec: v.degPerSec, angularVelocityUncertaintyDegPerSec: v.uncertaintyDegPerSec }; })(),
     surfaceLevelDeg: input.surfaceLevelDeg, pivotSlipObserved: input.pivotSlipObserved, realObservedOutcome: input.realObservedOutcome, realOutcomeLabeledBy: input.realOutcomeLabeledBy,
+    ...(review ? { releaseReview: review } : {}),
     assumptions, captureValid: reasons.length === 0, captureInvalidReasons: reasons,
   };
   try { const p = loadProtocolAny(run).protocol; rec.targetAngleDeg = p.targetAngleDeg[angleId]; } catch { /* protocol may not exist yet */ }
@@ -120,6 +141,15 @@ export function captureCheck(run: Run, angleId: AngleId, toleranceDeg = DEFAULT_
 }
 
 export function computeOracle(run: Run): { entries: OracleEntry[]; warnings: string[] } {
+  if (existsSync(protocolPath(run)) || existsSync(protocolDraftPath(run))) {
+    const { protocol } = loadProtocolAny(run);
+    if (protocol.syntheticExploratory) {
+      const entries = syntheticOracle(protocol);
+      writeJsonAtomic(oraclePath(run), { schemaVersion: 1, entries, warnings: [] });
+      return { entries, warnings: [] };
+    }
+  }
+  const amended = captureProtocolVersion(run) === 2;
   const box = BoxSpec.parse(readJson<unknown>(resolve(experimentDir(), 'box.json')));
   const th = thresholdDeg(box.widthCm, box.heightCm);
   const thInt = thresholdIntervalDeg(boxToDims(box));
@@ -134,6 +164,10 @@ export function computeOracle(run: Run): { entries: OracleEntry[]; warnings: str
     const interval: [number, number] = [Math.max(0, mag - u), Math.min(90, mag + u)];
     const signOk = box.leanDirection === 'right' ? cap.start.signedAngleDeg > 0 : cap.start.signedAngleDeg < 0;
     const ref = referenceOutcome(interval, thInt, cap.assumptions, ALL_ASSUMPTIONS, signOk);
+    if (Boolean(cap.releaseReview) !== amended) {
+      ref.reference = 'UNKNOWN';
+      ref.reason = 'CAPTURE_PROTOCOL_VERSION_MISMATCH';
+    }
     if (!cap.captureValid && ref.reference !== 'UNKNOWN') { ref.reference = 'UNKNOWN'; ref.reason = `CAPTURE_INVALID:${cap.captureInvalidReasons.join(',')}`; }
     if (ref.reference !== 'UNKNOWN' && cap.realObservedOutcome !== ref.reference) {
       warnings.push(`${a}: real outcome ${cap.realObservedOutcome} disagrees with reference ${ref.reference}`);

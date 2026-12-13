@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { buildReading } from '../core/angle';
 import { readJson, writeJsonAtomic } from '../core/fsio';
-import { attemptDir, aliasMapPath, loadBatch, loadCapture, loadFrozenProtocol } from '../core/layout';
+import { attemptDir, aliasMapPath, loadBatch, loadTrialInput, loadFrozenProtocol } from '../core/layout';
 import { classifyStartState, START_STATE_RULE_VERSION, type EarlyFrame } from '../core/startState';
 import type { Run } from '../core/runDir';
 import { listAllAttempts } from '../core/attempts';
@@ -49,8 +49,9 @@ export function startStateCommand(run: Run): { classified: number; skipped: numb
     const slot = protocol.slots.find((s) => s.trialId === a.trialId);
     const batch = slot ? loadBatch(run, slot.batchId) : null;
     const bt = batch?.trials.find((t) => t.trialId === a.trialId);
-    const cap = slot ? loadCapture(run, slot.angleId) : null;
+    const cap = slot ? loadTrialInput(run, protocol, slot.angleId) : null;
     if (!slot || !bt || !cap) { skipped++; continue; }
+    const conditioningUncertainty = 'start' in cap ? cap.start.uncertaintyDeg : cap.angleUncertaintyDeg;
     const m = EarlyMeas.parse(readJson<unknown>(measFile(run, a)));
     const frames: EarlyFrame[] = ([0, 1, 2] as const).map((i) => {
       const e = m.frames[String(i)];
@@ -60,11 +61,11 @@ export function startStateCommand(run: Run): { classified: number; skipped: numb
     });
     const out = classifyStartState({
       box: protocol.box, thresholdDeg: protocol.thresholdDeg, thresholdIntervalDeg: protocol.thresholdIntervalDeg, toleranceDeg: protocol.tolerances.startDriftToleranceDeg,
-      conditioning: { signedAngleDeg: bt.signedMeasuredAngleDeg, uncertaintyDeg: cap.start.uncertaintyDeg }, frames,
+      conditioning: { signedAngleDeg: bt.signedMeasuredAngleDeg, uncertaintyDeg: conditioningUncertainty }, frames,
     });
     const rec: StartStateRecord = {
       schemaVersion: 1, trialId: a.trialId, attemptNumber: a.attemptNumber,
-      conditioning: { signedAngleDeg: bt.signedMeasuredAngleDeg, uncertaintyDeg: cap.start.uncertaintyDeg, imageSha256: bt.startImageSha256 },
+      conditioning: { signedAngleDeg: bt.signedMeasuredAngleDeg, uncertaintyDeg: conditioningUncertainty, imageSha256: bt.startImageSha256 },
       frames: out.frames, classification: out.classification, classificationReasons: out.reasons, ruleVersion: START_STATE_RULE_VERSION,
     };
     for (const fr of rec.frames) {

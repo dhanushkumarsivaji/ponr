@@ -1,4 +1,4 @@
-// Minimal PNG writer for clearly labelled SYNTHETIC fixture images (mock runs only).
+// Minimal PNG writer for clearly labelled synthetic start images.
 import { deflateSync } from 'node:zlib';
 
 function crc32(buf: Uint8Array): number {
@@ -20,9 +20,9 @@ function chunk(type: string, data: Uint8Array): Buffer {
 }
 
 /** Draws a tilted rectangle ("box") on a plain background. `tiltDeg` positive = leans right. */
-export function syntheticBoxPng(width: number, height: number, tiltDeg: number, seedShade = 0): Buffer {
+export function syntheticBoxPng(width: number, height: number, tiltDeg: number, seedShade = 0, heightToWidth = 2): Buffer {
   const raw = Buffer.alloc((width * 3 + 1) * height);
-  const cx = width / 2, base = height * 0.8, bw = width * 0.12, bh = width * 0.24;
+  const cx = width / 2, base = height * 0.8, bw = width * 0.12, bh = bw * heightToWidth;
   const a = (tiltDeg * Math.PI) / 180;
   // pivot = lower right corner for a right lean
   const px = cx + bw / 2, py = base;

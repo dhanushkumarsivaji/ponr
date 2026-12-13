@@ -50,7 +50,11 @@ export function appendAuthorization(run: Run, a: AuthorizeArgs): BudgetAuthoriza
   if (kind === 'EXPERIMENTAL' && names.length < 2) throw new Error('an experimental authorization needs two distinct names (both owners)');
   if (kind === 'PILOT' && a.attemptCap > 2) throw new Error('a pilot authorization is capped at 2 attempts');
   if (!Number.isInteger(a.trialCap) || !Number.isInteger(a.attemptCap) || a.trialCap < 0 || a.attemptCap < 0) throw new Error('caps must be non-negative integers');
-  loadFrozenProtocol(run);
+  const protocol = loadFrozenProtocol(run);
+  if (protocol.syntheticExploratory && (kind !== 'EXPERIMENTAL' ||
+      a.trialCap > protocol.syntheticExploratory.attemptCap || a.attemptCap > protocol.syntheticExploratory.attemptCap)) {
+    throw new Error('synthetic exploratory runs allow only experimental authorization capped at six trials and attempts');
+  }
   const prior = readAuths(run);
   const chainErrors = verifyChain(prior);
   if (chainErrors.length > 0) throw new Error(`existing authorization chain is broken: ${chainErrors[0]}`);

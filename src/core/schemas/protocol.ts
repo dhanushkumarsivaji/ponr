@@ -28,8 +28,25 @@ export const ProviderFacts = z.object({
 });
 export type ProviderFacts = z.infer<typeof ProviderFacts>;
 
+const SyntheticStart = z.object({
+  startImagePath: z.string(),
+  startImageSha256: sha256Hex,
+  signedAngleDeg: finite,
+  angleUncertaintyDeg: finite,
+});
+
+export const SyntheticExploratory = z.object({
+  provenance: z.literal('SYNTHETIC_RENDERED_START'),
+  generator: z.literal('syntheticBoxPng'),
+  attemptCap: z.literal(6),
+  starts: z.object({ A1: SyntheticStart, A4: SyntheticStart }),
+});
+export type SyntheticExploratory = z.infer<typeof SyntheticExploratory>;
+
 export const Protocol = z.object({
   schemaVersion: z.literal(1),
+  captureProtocolVersion: z.literal(2).optional(),
+  syntheticExploratory: SyntheticExploratory.optional(),
   runId: z.string(),
   mode: RunMode,
   frozenAt: isoTime.optional(),

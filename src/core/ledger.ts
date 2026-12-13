@@ -5,7 +5,7 @@ import { listAllAttempts, listAttempts } from './attempts';
 import { compareTrial, flipPattern, type CompareInput } from './compare';
 import { readJson, writeJsonAtomic } from './fsio';
 import { sha256Canonical } from './hash';
-import { attemptDir, loadBatch, loadCaption, loadCapture, loadFrozenProtocol, loadOracle } from './layout';
+import { attemptDir, loadBatch, loadCaption, loadTrialInput, loadFrozenProtocol, loadOracle } from './layout';
 import type { Run } from './runDir';
 import { HumanReview, StartStateRecord } from './schemas/evaluation';
 import type { BatchId, Condition } from './schemas/common';
@@ -23,7 +23,7 @@ export function gatherRow(run: Run, slotIndex: number): TrialResult {
   const attempts = listAttempts(run, slot.trialId);
   const acc = attempts.find((a) => a.accepted) ?? null;
   const caption = loadCaption(run, slot.trialId);
-  const cap = loadCapture(run, slot.angleId);
+  const cap = loadTrialInput(run, protocol, slot.angleId);
   const orc = loadOracle(run).find((o) => o.angleId === slot.angleId);
   const ssPath = acc ? `${attemptDir(run, acc.trialId, acc.attemptNumber)}/start_state.json` : null;
   const ss = ssPath && existsSync(ssPath) ? StartStateRecord.parse(readJson<unknown>(ssPath)) : null;
@@ -34,6 +34,7 @@ export function gatherRow(run: Run, slotIndex: number): TrialResult {
   const providerIntegrityUnknown = reactor && acc?.providerIntegrity?.status !== 'VERIFIED';
   const flags = (caption?.provenanceFlags ?? []).filter((flag) =>
     !reactor || providerIntegrityUnknown || flag !== 'PROVIDER_REWRITE_UNKNOWN');
+  if (protocol.syntheticExploratory) flags.push('SYNTHETIC_RENDERED_START');
   if (providerIntegrityUnknown) flags.push('PROVIDER_INTEGRITY_UNVERIFIED', ...(acc?.providerIntegrity?.reasons ?? []));
   if (reactor && !providerIntegrityUnknown) flags.push('RAW_CAPTION_VERIFIED');
   if (acc?.sourceMode === 'live-manual') flags.push('LIVE_MANUAL_IMPORT');
@@ -42,8 +43,8 @@ export function gatherRow(run: Run, slotIndex: number): TrialResult {
     runId: run.info.runId, batchId: slot.batchId, trialId: slot.trialId, group: slot.group, condition: slot.condition, angleId: slot.angleId,
     ...(slot.seed !== undefined ? { seed: slot.seed } : {}), excludedReason: excluded?.reason ?? null,
     reference: bt?.reference ?? orc?.reference ?? 'UNKNOWN', captionStatedOutcome: bt?.captionStatedOutcome ?? caption?.statedOutcome ?? 'UNKNOWN',
-    captionLintFindings: caption?.lintFindings ?? [], captureValid: cap?.captureValid ?? false,
-    inputMatchesFrozenBatch: !bt || (!!caption && !!cap && caption.serializedSha256 === bt.captionSha256 && cap.startImageSha256 === bt.startImageSha256),
+    captionLintFindings: caption?.lintFindings ?? [], captureValid: cap ? ('captureValid' in cap ? cap.captureValid : true) : false,
+    inputMatchesFrozenBatch: !bt || (!!caption && !!cap && caption.serializedSha256 === bt.captionSha256 && cap.startImageSha256 === bt.startImageSha256 && (!protocol.syntheticExploratory || sha256Canonical(cap) === bt.captureSha256)),
     attemptsCounted: attempts.filter((a) => a.status !== 'PLANNED').length,
     accepted: acc ? { attemptNumber: acc.attemptNumber, sourceMode: acc.sourceMode, providerIntegrityUnknown, clipDecodable: ff ? ff.decodable : acc.errorCode !== 'PROBE_FAILED', provenanceFlags: [...new Set(flags)] } : null,
     startState: ss ? ss.classification : 'NOT_MEASURED', startStateReasons: ss?.classificationReasons ?? [], review,

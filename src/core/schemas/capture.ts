@@ -20,6 +20,14 @@ export const AssumptionRecord = z.object({
   note: z.string(),
 });
 
+export const ReleaseReview = z.object({
+  support: z.enum(['SINGLE_FINGERTIP', 'MULTIPLE_FINGERTIPS', 'UNKNOWN']),
+  contactCleared: z.enum(['SUPPORTED', 'VIOLATED', 'UNKNOWN']),
+  noPushOrTwist: z.enum(['SUPPORTED', 'VIOLATED', 'UNKNOWN']),
+  note: z.string(),
+});
+export type ReleaseReview = z.infer<typeof ReleaseReview>;
+
 /** Human-completed capture input (before checks). */
 export const CaptureInput = z.object({
   schemaVersion: z.literal(1),
@@ -28,6 +36,7 @@ export const CaptureInput = z.object({
   realOutcomeLabeledBy: z.string(),
   surfaceLevelDeg: finite.nullable(),
   pivotSlipObserved: z.boolean(),
+  releaseReview: ReleaseReview.optional(),
   assumptions: z.array(AssumptionRecord),
 });
 export type CaptureInput = z.infer<typeof CaptureInput>;
@@ -54,6 +63,7 @@ export const CaptureRecord = z.object({
   angularVelocityUncertaintyDegPerSec: finite,
   surfaceLevelDeg: finite.nullable(),
   pivotSlipObserved: z.boolean(),
+  releaseReview: ReleaseReview.optional(),
   realObservedOutcome: ObservedOutcome,
   realOutcomeLabeledBy: z.string(),
   assumptions: z.array(AssumptionRecord),
@@ -63,6 +73,7 @@ export const CaptureRecord = z.object({
 export type CaptureRecord = z.infer<typeof CaptureRecord>;
 
 export const OracleEntry = z.object({
+  angleSource: z.literal('SYNTHETIC_CONTROLLED').optional(),
   angleId: AngleId,
   signedMeasuredAngleDeg: finite,
   magnitudeDeg: finite,

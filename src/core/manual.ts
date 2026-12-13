@@ -20,6 +20,7 @@ function modeSource(run: Run): 'live-manual' | 'mock' {
 /** Reserve one counted attempt for a manual generation. Needs frozen batch, authorization, cap headroom and (live) approval. */
 export function reserveManualAttempt(run: Run, trialId: string, approveLive?: string, providerName = 'manual', model = 'UNKNOWN_UNTIL_IMPORT'): AttemptRecord {
   const protocol = loadFrozenProtocol(run);
+  if (protocol.syntheticExploratory) throw new Error('synthetic exploratory trials must use the Reactor FastPAN2 runner');
   const slot = protocol.slots.find((s) => s.trialId === trialId);
   if (!slot) throw new Error(`unknown trial ${trialId}`);
   const bt = loadBatch(run, slot.batchId);

@@ -1,7 +1,7 @@
 // Static, self-contained report.html: no external scripts, fonts or styles. Relative links to local evidence.
 import { existsSync, readFileSync } from 'node:fs';
 import { readJson, writeFileAtomic } from './fsio';
-import { loadBatch, loadCaption, loadCapture, loadFrozenProtocol, loadOracle, protocolShaPath } from './layout';
+import { loadBatch, loadCaption, loadTrialInput, loadFrozenProtocol, loadOracle, protocolShaPath } from './layout';
 import { listAttempts } from './attempts';
 import { writeLedger } from './ledger';
 import { LIMITATIONS } from './limitations';
@@ -54,21 +54,28 @@ export function renderReport(run: Run, rows: TrialResult[], summaryJson: ReturnT
   const oracle = loadOracle(run);
   const protoSha = readFileSync(protocolShaPath(run), 'utf8').trim();
   const find = (c: Condition, a: AngleId, group = 'PRIMARY'): TrialResult | undefined => rows.find((r) => r.condition === c && r.angleId === a && r.group === group);
-  const banner = run.info.mode === 'live'
+  const synthetic = Boolean(protocol.syntheticExploratory);
+  const angles = synthetic ? ANGLES.filter((a) => a === 'A1' || a === 'A4') : ANGLES;
+  const banner = synthetic
+    ? '<div class="banner live">SYNTHETIC CONDITIONING · Exploratory study with real FastPAN2 inference and idealized physics references</div>'
+    : run.info.mode === 'live'
     ? '<div class="banner live">LIVE RUN — results are FastPAN2 evidence (source mode shown per trial: live or live-manual)</div>'
     : run.info.mode === 'mock'
       ? '<div class="banner mock">MOCK RUN — SYNTHETIC test fixtures. These are NOT FastPAN2 results and validate the harness only.</div>'
       : '<div class="banner replay">REPLAY — read-only offline copy of a live run. Not a new result.</div>';
-  const realRow = ANGLES.map((a) => {
-    const c = loadCapture(run, a);
+  const realRow = angles.map((a) => {
+    const c = loadTrialInput(run, protocol, a);
     const o = oracle.find((x) => x.angleId === a);
     if (!c) return '<td class="mut">no capture</td>';
+    if (!('captureValid' in c)) {
+      return `<td><img alt="synthetic start frame ${a}" style="width:100%;max-width:300px" src="${esc(c.startImagePath)}"><div>Controlled ${c.signedAngleDeg.toFixed(3)}° · ideal reference ${esc(o?.reference ?? '?')}</div></td>`;
+    }
     return `<td><img alt="real start frame ${a}" style="width:100%;max-width:300px" src="${esc(c.startImagePath)}"><div>${chip('real outcome', c.realObservedOutcome)}${chip('capture valid', String(c.captureValid))}</div>
 <div class="mut">measured ${o ? o.signedMeasuredAngleDeg.toFixed(2) : '?'}° (interval ${o ? o.angleIntervalDeg.map((x) => x.toFixed(1)).join('–') : '?'}) · reference ${esc(o?.reference ?? '?')}</div></td>`;
   }).join('');
-  const matrix = `<table><thead><tr><th>Source</th>${ANGLES.map((a) => `<th>${a} (target ${protocol.targetAngleDeg[a].toFixed(2)}°)</th>`).join('')}</tr></thead><tbody>
-<tr><th>REAL</th>${realRow}</tr>
-${CONDS.map((c) => `<tr><th>${c}</th>${ANGLES.map((a) => `<td>${cell(run, find(c, a))}</td>`).join('')}</tr>`).join('\n')}</tbody></table>`;
+  const matrix = `<table><thead><tr><th>Source</th>${angles.map((a) => `<th>${a} (target ${protocol.targetAngleDeg[a].toFixed(2)}°)</th>`).join('')}</tr></thead><tbody>
+<tr><th>${synthetic ? 'SYNTHETIC STARTS' : 'REAL'}</th>${realRow}</tr>
+${CONDS.map((c) => `<tr><th>${c}</th>${angles.map((a) => `<td>${cell(run, find(c, a))}</td>`).join('')}</tr>`).join('\n')}</tbody></table>`;
   const countsRows = Object.entries(summaryJson.trialLevel).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('');
   const attemptRows = Object.entries(summaryJson.attempts.byStatus).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v} of ${summaryJson.attempts.counted} counted</td></tr>`).join('');
   const condTable = (['OPEN', 'REASONER', 'GROUNDED'] as const).map((c) => {
@@ -87,7 +94,7 @@ ${cs ? `<p>Planned ${cs.planned}; completed ${cs.completed} of ${cs.planned} pla
 ${banner}
 <div class="card"><b>Run</b> <code>${esc(run.info.runId)}</code> · mode <b>${esc(run.info.mode)}</b> · protocol hash <code>${esc(protoSha)}</code> · authorized attempt cap ${summaryJson.attempts.authorizedCap} · counted attempts ${summaryJson.attempts.counted} of ${summaryJson.attempts.authorizedCap} cap</div>
 <h2>Box and physical boundary</h2><div class="card">Box ${protocol.box.widthCm} × ${protocol.box.heightCm} cm (±${protocol.box.dimensionUncertaintyCm} cm), lean ${esc(protocol.box.leanDirection)}. Critical angle θc = atan(w/h) = <b>${protocol.thresholdDeg.toFixed(3)}°</b>, interval ${protocol.thresholdIntervalDeg.map((x) => x.toFixed(3)).join('–')}°. Delta ${protocol.deltaDeg}°. Duration ${protocol.clipDurationSec}s.
-<div class="mut">Measured angles and references are shown under each REAL cell. Reference UNKNOWN means the measurement interval overlapped the threshold or an assumption was not supported.</div></div>
+<div class="mut">${synthetic ? 'Angles are renderer inputs. References assume an ideal rigid, uniform rectangle with a fixed pivot and release from rest.' : 'Measured angles and references are shown under each REAL cell. Reference UNKNOWN means the measurement interval overlapped the threshold or an assumption was unsupported.'}</div></div>
 <h2>Experiment matrix</h2>${matrix}
 <h2>Counts — attempt level</h2><table><tr><th>Status</th><th>Count</th></tr>${attemptRows}</table>
 <h2>Counts — trial level (primary group; each figure is n of N with the denominator named)</h2><table><tr><th>Measure</th><th>Value</th></tr>${countsRows}</table>

@@ -5,7 +5,7 @@ import type { Run } from './runDir';
 import { Batch, Protocol } from './schemas/protocol';
 import { CaptionRecord } from './schemas/caption';
 import { CaptureRecord, OracleEntry } from './schemas/capture';
-import type { BatchId } from './schemas/common';
+import type { AngleId, BatchId } from './schemas/common';
 import { z } from 'zod';
 
 export const protocolPath = (r: Run): string => r.path('protocol.frozen.json');
@@ -34,6 +34,12 @@ export function loadProtocolAny(r: Run): { protocol: Protocol; frozen: boolean }
   if (existsSync(protocolDraftPath(r))) return { protocol: readJson(protocolDraftPath(r), Protocol), frozen: false };
   throw new Error('no protocol: run `protocol init` first');
 }
+export function captureProtocolVersion(r: Run): 1 | 2 {
+  if (existsSync(protocolPath(r)) || existsSync(protocolDraftPath(r))) {
+    return loadProtocolAny(r).protocol.captureProtocolVersion ?? 1;
+  }
+  return r.info.mode === 'live' ? 2 : 1;
+}
 export function loadBatch(r: Run, id: BatchId): Batch | null {
   return existsSync(batchPath(r, id)) ? readJson(batchPath(r, id), Batch) : null;
 }
@@ -52,6 +58,13 @@ export function loadCapture(r: Run, angle: string): CaptureRecord | null {
   const p = r.path('captures', angle, 'capture.json');
   return existsSync(p) ? readJson(p, CaptureRecord) : null;
 }
+export function loadTrialInput(r: Run, protocol: Protocol, angleId: AngleId) {
+  if (protocol.syntheticExploratory) {
+    return angleId === 'A1' || angleId === 'A4' ? protocol.syntheticExploratory.starts[angleId] : null;
+  }
+  return loadCapture(r, angleId);
+}
+
 export function loadCaption(r: Run, trialId: string): CaptionRecord | null {
   return existsSync(captionPath(r, trialId)) ? readJson(captionPath(r, trialId), CaptionRecord) : null;
 }
