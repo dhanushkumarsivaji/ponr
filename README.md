@@ -31,6 +31,105 @@ Run ID: `synthetic-exploratory-a1-a4` · [Experiment procedure](docs/SYNTHETIC_E
 
 The live artifacts are intentionally excluded from Git. The hosted report is a static viewing copy, while the verified evidence export is maintained separately. Earlier mock-only readiness documents are historical, not the current live-run status.
 
+## System architecture
+
+The diagram follows the actual six-video live run, from controlled inputs to the public judge report. The dashed connections carry reference or provenance data rather than video.
+
+```mermaid
+flowchart TD
+    subgraph DESIGN["1 · MEASURE — Controlled experiment"]
+        direction LR
+        BOX["Box geometry<br/>14 × 23.5 cm<br/>Rigid, uniform, fixed pivot"]
+        INPUT["Synthetic starting PNGs<br/>A1: 15.784° · A4: 45.784°<br/>1248 × 704"]
+        ORACLE["Physics oracle<br/>θc = atan(w/h) = 30.784°<br/>A1 RECOVER · A4 TOPPLE"]
+        PLAN["Frozen protocol<br/>2 angles × 3 strategies<br/>Seed 1000 · 5 s · six trials"]
+        BOX --> INPUT
+        BOX --> ORACLE
+        INPUT --> PLAN
+    end
+
+    subgraph CAPTIONS["2 · REASON — Three caption strategies"]
+        direction LR
+        OPEN["OPEN<br/>Neutral release-from-rest caption<br/>Outcome withheld"]
+        REASONER["REASONER<br/>OpenAI vision-capable LLM<br/>Pinned PAN2 caption policy"]
+        GROUND["GROUNDED<br/>Deterministic caption<br/>Uses physics oracle outcome"]
+        PACK["Caption records<br/>Structured scene + events<br/>Lint · hash · freeze batches"]
+        OPEN --> PACK
+        REASONER --> PACK
+        GROUND --> PACK
+    end
+    PLAN --> OPEN
+    PLAN --> REASONER
+    PLAN --> GROUND
+    ORACLE -. "expected outcome" .-> GROUND
+
+    subgraph GENERATE["3 · SIMULATE — Live FastPAN2"]
+        direction LR
+        AUTH["Human authorization<br/>Six-attempt cap · dry run"]
+        RUNNER["TypeScript runner<br/>Attempt states · no blind retries<br/>Reactor provider adapter"]
+        MODEL["Reactor-hosted FastPAN2<br/>Starting PNG + raw caption<br/>Matched generation settings"]
+        CLIP["Six generated MP4s<br/>Provider and attempt records<br/>6 of 6 completed"]
+        AUTH --> RUNNER --> MODEL --> CLIP
+    end
+    PACK --> AUTH
+    INPUT -. "same image within each angle" .-> MODEL
+
+    subgraph EVALUATE["4 · VERIFY — Separate validity from outcome"]
+        direction LR
+        FRAMES["FFmpeg / FFprobe<br/>Early frames 0, 1, 2<br/>Frame strips + timestamps"]
+        MEASURE["Human four-point measurements<br/>Table direction + box long edge<br/>18 signed angles · uncertainty"]
+        START["Deterministic start-state classifier<br/>Expected early free motion<br/>PRESERVED / NOT_PRESERVED / UNCERTAIN"]
+        REVIEW["Reference-label-withheld human review<br/>Opaque aliases · AI-assisted<br/>Outcome + scene flags + anomalies"]
+        COMPARE{"Compare and classify<br/>Initial state + scene validity<br/>Observed vs oracle outcome"}
+        FRAMES --> MEASURE --> START --> COMPARE
+        FRAMES --> REVIEW --> COMPARE
+    end
+    CLIP --> FRAMES
+    ORACLE -. "reference outcome" .-> COMPARE
+    PLAN -. "conditioning and tolerances" .-> START
+
+    subgraph RESULTS["5 · RESULTS — Trial-level evidence"]
+        direction LR
+        VALID["3 valid trials<br/>3 consistent final outcomes<br/>1 physical anomaly flagged"]
+        INVALID["3 invalid trials<br/>Initial-state checks failed<br/>Not counted as contradictions"]
+        LEDGER["Evidence ledger + summary<br/>All six attempts retained<br/>Per-condition denominators"]
+        VALID --> LEDGER
+        INVALID --> LEDGER
+    end
+    COMPARE --> VALID
+    COMPARE --> INVALID
+
+    subgraph DELIVERY["6 · SHARE — Reproducible outputs"]
+        direction LR
+        CHECK["validate-run: PASS<br/>SHA-256 integrity checks"]
+        EXPORT["Verified evidence export<br/>158 files · secret scan clean"]
+        DASH["Local React dashboard<br/>Node read API + guarded actions"]
+        REPORT["Static HTML report<br/>Videos · captions · results<br/>Public Netlify judge demo"]
+        CHECK --> EXPORT
+    end
+    LEDGER --> CHECK
+    LEDGER --> DASH
+    LEDGER --> REPORT
+    CLIP -. "local media" .-> REPORT
+
+    classDef input fill:#e8f1ff,stroke:#3666a6,color:#142f56
+    classDef reason fill:#f1eaff,stroke:#7955aa,color:#392361
+    classDef external fill:#fff1dc,stroke:#b77924,color:#603c12
+    classDef verify fill:#e0f4f3,stroke:#398a87,color:#154d4b
+    classDef valid fill:#e2f5e9,stroke:#318753,color:#174d2e
+    classDef invalid fill:#fff0ee,stroke:#b95147,color:#742b25
+    class BOX,INPUT,ORACLE,PLAN input
+    class OPEN,REASONER,GROUND,PACK reason
+    class MODEL external
+    class FRAMES,MEASURE,START,REVIEW,COMPARE verify
+    class VALID,CHECK,EXPORT valid
+    class INVALID invalid
+```
+
+**Demo reading order:** follow the numbered stages. PONR supplies analytical reference outcomes and optional caption guidance, but it does not modify or train FastPAN2. The verification stage is a separate post-generation check; it does not regenerate failed clips. The live run used three caption conditions; the optional CONTRADICTORY condition in the general toolkit was not used.
+
+[Technical architecture and module map](docs/ARCHITECTURE.md) · [Open the live experiment report](https://courageous-muffin-5c41f0.netlify.app/).
+
 ## Quick start (Node 22+)
 
 ```bash
