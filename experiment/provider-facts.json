@@ -1,0 +1,13 @@
+{
+  "name": "UNKNOWN",
+  "model": "UNKNOWN",
+  "path": "UNKNOWN",
+  "frame0IsConditioningImage": "UNKNOWN",
+  "aspectRatioPreserved": "UNKNOWN",
+  "rewritesCaption": "UNKNOWN",
+  "finalCaptionVisible": "UNKNOWN",
+  "seedSupported": "UNKNOWN",
+  "idempotencyKeySupported": "UNKNOWN",
+  "jobLookupSupported": "UNKNOWN",
+  "_note": "Template. Every value stays UNKNOWN until read from verified provider notes (docs/PROVIDER_NOTES.md) or a smoke test. See that file for what the docs report; none of it has been confirmed by a smoke test."
+}

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "maxUsd": 5,
+  "setBy": "FILL IN: your name",
+  "setAt": "FILL IN: ISO date",
+  "models": {
+    "FILL IN: the exact model id you will put in LLM_MODEL_ID": {
+      "inputUsdPerMTok": null,
+      "outputUsdPerMTok": null,
+      "pricingSource": "FILL IN: where you read the price",
+      "pricingReadAt": "FILL IN: date"
+    }
+  },
+  "assumedMaxUsdPerCall": { "reasoner": null, "judge": null },
+  "maxCalls": { "reasoner": 12, "judge": 24 }
+}

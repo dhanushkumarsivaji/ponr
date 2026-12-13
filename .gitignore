@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+smoke/
+artifacts/
+experiment/captures/
+experiment/llm-budget.json
+node_modules/
+dist/
+.DS_Store
+.claude/settings.local.json
