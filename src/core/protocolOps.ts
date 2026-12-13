@@ -55,6 +55,10 @@ export function initProtocol(run: Run, o: InitOpts): Protocol {
   const targets = planAngles(th, o.deltaDeg);
   const provider = loadProviderFacts(run, o.providerFactsOverride);
   const seeds = o.seeds ?? (provider.seedSupported === true ? [1000] : []);
+  if (run.info.mode === 'live' && provider.name === 'reactor' && provider.model === 'reactor/fast-pan2' && provider.path === 'HTTP_CLIP') {
+    if (!Number.isInteger(o.durationSec) || o.durationSec < 5 || o.durationSec > 20) throw new Error('FastPAN2 clip duration must be a whole number from 5 to 20 seconds');
+    if (seeds.length === 0 || seeds.some((seed) => !Number.isSafeInteger(seed) || seed < 0)) throw new Error('FastPAN2 requires a non-negative integer seed');
+  }
   const slots: PlannedSlot[] = [];
   const batches: Protocol['batches'] = [];
   for (const b of PLAN) {

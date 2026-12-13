@@ -77,6 +77,23 @@ export function probeClip(clipPath: string): ClipProbe {
   return { durationSec: dur, fps, frameCount, widthPx: Number(s['width']), heightPx: Number(s['height']) };
 }
 
+/** Confirm that a source is a single square-pixel still with no rotation. */
+export function probeStill(path: string): { widthPx: number; heightPx: number } {
+  const out = runTool('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-count_frames',
+    '-show_entries', 'stream=width,height,nb_read_frames,sample_aspect_ratio:stream_side_data=rotation', '-of', 'json', path], 30_000);
+  const { streams } = JSON.parse(out) as { streams?: Array<{ width: number; height: number; nb_read_frames: string; sample_aspect_ratio?: string; side_data_list?: Array<{ rotation?: number }> }> };
+  const frame = streams?.[0];
+  if (!frame || frame.width < 1 || frame.height < 1 || Number(frame.nb_read_frames) !== 1 ||
+      (frame.sample_aspect_ratio && !['1:1', 'N/A', '0:1'].includes(frame.sample_aspect_ratio)) ||
+      frame.side_data_list?.some((entry) => !!entry.rotation)) throw new Error('Expected a single, unrotated still with square pixels');
+  return { widthPx: frame.width, heightPx: frame.height };
+}
+
+export function hasAudio(path: string): boolean {
+  const out = runTool('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'json', path], 30_000);
+  return (JSON.parse(out) as { streams: unknown[] }).streams.length > 0;
+}
+
 /**
  * Presentation timestamps of the first n frames in DISPLAY order. ffprobe lists frames in decode order, which
  * differs when the stream has B-frames, so a window is read, sorted by PTS, and the n smallest are returned.

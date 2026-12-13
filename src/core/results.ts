@@ -96,6 +96,11 @@ export function validateRun(run: Run): ValidationFailure[] {
       const clip = a.clipPath ? run.path(a.clipPath) : null;
       if (!clip || !existsSync(clip)) add(a.trialId, 'accepted clip file missing');
       else if (a.clipSha256 !== sha256File(clip)) add(a.trialId, 'clip hash differs from the stored hash');
+      for (const [relativePath, digest] of [[a.providerResultPath, a.providerIntegrity?.resultSha256], [a.lastFramePath, a.providerIntegrity?.lastFrameSha256]]) {
+        if (digest && (!relativePath || !existsSync(run.path(relativePath)) || sha256File(run.path(relativePath)) !== digest)) {
+          add(a.trialId, 'Reactor output evidence hash mismatch');
+        }
+      }
       if (!a.clipProbe) add(a.trialId, 'accepted clip has no probe');
       if (!existsSync(`${dir}/start_state.json`)) add(a.trialId, 'accepted clip has no start-state record');
       if (!existsSync(reviewFile(run, a))) add(a.trialId, 'accepted clip has no review');

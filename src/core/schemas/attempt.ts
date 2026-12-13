@@ -42,6 +42,13 @@ export const AttemptRecord = z.object({
     durationSec: finite, fps: finite, frameCount: z.number().int(), widthPx: z.number().int(), heightPx: z.number().int(),
   }).optional(),
   providerResultPath: z.string().optional(),
+  lastFramePath: z.string().optional(),
+  providerIntegrity: z.object({
+    status: z.enum(['VERIFIED', 'UNKNOWN']),
+    reasons: z.array(z.string()),
+    resultSha256: sha256Hex.optional(),
+    lastFrameSha256: sha256Hex.optional(),
+  }).optional(),
   accepted: z.boolean(),
 });
 export type AttemptRecord = z.infer<typeof AttemptRecord>;

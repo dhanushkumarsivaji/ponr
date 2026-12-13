@@ -13,6 +13,10 @@ import { findSecrets } from '../src/core/redact';
 import { MockProvider } from '../src/provider/mock';
 import { ReactorProvider } from '../src/provider/reactor';
 import { sha256String } from '../src/core/hash';
+import { syntheticBoxPng } from '../src/core/png';
+import { buildTemplateCaption } from '../src/captions/build';
+import { SCENE_FOR_FIXTURE } from '../src/core/fixtureScene';
+import { serializeCaption } from '../src/captions/captionSchema';
 import { scanDirForSecrets } from '../src/core/scan';
 
 let root: string;
@@ -222,9 +226,12 @@ describe('secrets and Reactor adapter', () => {
       return new Response('{}', { status: 404 });
     }) as unknown as typeof fetch;
     const dir = mkdtempSync(join(tmpdir(), 'ponr-rx-'));
-    writeFileSync(join(dir, 's.png'), 'png');
+    writeFileSync(join(dir, 's.png'), syntheticBoxPng(1248, 704, 20));
+    const caption = serializeCaption(buildTemplateCaption({
+      scene: SCENE_FOR_FIXTURE, condition: 'OPEN', reference: 'UNKNOWN', side: 'right', durationSec: 5, trialId: 't',
+    }).caption);
     const p = new ReactorProvider({ apiKey: 'rk_test_FAKEFAKEFAKE', verified: true, fetchImpl: f });
-    const prep = await p.prepare({ trialId: 't', startImagePath: join(dir, 's.png'), serializedCaption: '{"a":1}', durationSec: 5, seed: 7, settings: {} }, new AbortController().signal);
+    const prep = await p.prepare({ trialId: 't', startImagePath: join(dir, 's.png'), serializedCaption: caption, durationSec: 5, seed: 7, settings: {} }, new AbortController().signal);
     expect(calls.filter((c) => c.url.endsWith('/generations'))).toHaveLength(0); // prepare creates no job
     expect(JSON.stringify(prep.requestSummary)).not.toContain('rk_');
     const { providerJobId } = await p.submit(prep.prepared, new AbortController().signal);
@@ -232,6 +239,12 @@ describe('secrets and Reactor adapter', () => {
     const body = JSON.parse(String(calls.find((c) => c.url.endsWith('/generations'))!.init!.body)) as { model: string; input: Record<string, unknown> };
     expect(Object.keys(body.input).sort()).toEqual(['prompt', 'prompt_mode', 'seconds', 'seed', 'starting_frame']);
     expect(body.input['prompt_mode']).toBe('raw');
+    expect(body.input['prompt']).toBe(caption);
+    const upload = calls.find((c) => c.url === 'https://up.test/p')!;
+    expect(new Headers(upload.init?.headers).has('authorization')).toBe(false);
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      name: 'starting-frame.png', size: readFileSync(join(dir, 's.png')).length, mime_type: 'image/png',
+    });
     expect(JSON.stringify(calls.map((c) => c.init?.headers))).not.toMatch(/idempotency/i);
     void loadFrozenProtocol; void initRun;
   });

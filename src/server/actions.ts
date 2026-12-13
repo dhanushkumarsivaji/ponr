@@ -37,7 +37,7 @@ type Log = (line: string) => void;
 const Names = z.array(z.string().trim().min(1)).length(2);
 const Batch = BatchId;
 const P = {
-  protocolInit: z.object({ delta: z.number(), duration: z.number() }),
+  protocolInit: z.object({ delta: z.number(), duration: z.number().default(5) }),
   captionsBuild: z.object({ batch: Batch, llm: z.enum(['openai', 'mock']).optional(), approveLlm: z.boolean().optional() }),
   setOutcome: z.object({ trialId: z.string(), outcome: CaptionStatedOutcome }),
   protocolFreeze: z.object({ by: Names }),

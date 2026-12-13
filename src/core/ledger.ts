@@ -30,7 +30,12 @@ export function gatherRow(run: Run, slotIndex: number): TrialResult {
   const rvPath = acc ? reviewFile(run, acc) : null;
   const review = rvPath && existsSync(rvPath) ? HumanReview.parse(readJson<unknown>(rvPath)) : null;
   const ff = acc && existsSync(framesFilePath(run, acc)) ? readJson(framesFilePath(run, acc), FramesFile) : null;
-  const flags: string[] = [...(caption?.provenanceFlags ?? [])];
+  const reactor = acc?.provider === 'reactor' && acc.sourceMode === 'live';
+  const providerIntegrityUnknown = reactor && acc?.providerIntegrity?.status !== 'VERIFIED';
+  const flags = (caption?.provenanceFlags ?? []).filter((flag) =>
+    !reactor || providerIntegrityUnknown || flag !== 'PROVIDER_REWRITE_UNKNOWN');
+  if (providerIntegrityUnknown) flags.push('PROVIDER_INTEGRITY_UNVERIFIED', ...(acc?.providerIntegrity?.reasons ?? []));
+  if (reactor && !providerIntegrityUnknown) flags.push('RAW_CAPTION_VERIFIED');
   if (acc?.sourceMode === 'live-manual') flags.push('LIVE_MANUAL_IMPORT');
   if (acc?.clipProbe && (acc.clipProbe.widthPx !== 1248 || acc.clipProbe.heightPx !== 704)) flags.push('ASPECT_RATIO_CHANGED');
   const input: CompareInput = {
@@ -40,7 +45,7 @@ export function gatherRow(run: Run, slotIndex: number): TrialResult {
     captionLintFindings: caption?.lintFindings ?? [], captureValid: cap?.captureValid ?? false,
     inputMatchesFrozenBatch: !bt || (!!caption && !!cap && caption.serializedSha256 === bt.captionSha256 && cap.startImageSha256 === bt.startImageSha256),
     attemptsCounted: attempts.filter((a) => a.status !== 'PLANNED').length,
-    accepted: acc ? { attemptNumber: acc.attemptNumber, sourceMode: acc.sourceMode, clipDecodable: ff ? ff.decodable : acc.errorCode !== 'PROBE_FAILED', provenanceFlags: [...new Set(flags)] } : null,
+    accepted: acc ? { attemptNumber: acc.attemptNumber, sourceMode: acc.sourceMode, providerIntegrityUnknown, clipDecodable: ff ? ff.decodable : acc.errorCode !== 'PROBE_FAILED', provenanceFlags: [...new Set(flags)] } : null,
     startState: ss ? ss.classification : 'NOT_MEASURED', startStateReasons: ss?.classificationReasons ?? [], review,
   };
   const row = compareTrial(input);

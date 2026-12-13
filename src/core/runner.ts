@@ -3,9 +3,10 @@ import { isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { authorizedBatchIds, latestExperimental, readAuths, verifyChain } from './authorize';
 import { countedAttempts, listAllAttempts, listAttempts, nextAttemptNumber, recoverSubmitting, saveAttempt, transition, trialBlockReason } from './attempts';
-import { sha256File } from './hash';
+import { sha256File, sha256String } from './hash';
 import { attemptDir, loadBatch, loadCaption, loadCapture, loadFrozenProtocol } from './layout';
 import { isMockPlaceholder, probeClip, ToolUnavailableError } from './media';
+import { verifyReactorEvidence } from './reactorEvidence';
 import { redactDeep, redactString } from './redact';
 import type { Run } from './runDir';
 import type { AttemptRecord } from './schemas/attempt';
@@ -44,7 +45,11 @@ function sourceModeFor(run: Run): 'live' | 'mock' {
 export function preflight(run: Run, opts: RunOptions): { authId: string; attemptCap: number } {
   const want = sourceModeFor(run);
   if (opts.provider.sourceMode !== want) throw new Error(`provider source mode "${opts.provider.sourceMode}" does not match run mode "${want}"; nothing falls back to mock`);
-  loadFrozenProtocol(run);
+  const protocol = loadFrozenProtocol(run);
+  if (!opts.dryRun && opts.provider.name === 'reactor' &&
+      (protocol.provider.name !== opts.provider.name || protocol.provider.model !== opts.provider.model || protocol.provider.path !== 'HTTP_CLIP')) {
+    throw new Error('Frozen provider configuration does not match the Reactor HTTP clip adapter');
+  }
   if (!loadBatch(run, opts.batchId)) throw new Error(`batch ${opts.batchId} is not frozen`);
   const auths = readAuths(run);
   const chain = verifyChain(auths);
@@ -87,12 +92,12 @@ export async function runBatch(run: Run, opts: RunOptions): Promise<RunSummary> 
     if (block) { summary.blocked.push({ trialId: t.trialId, reason: block }); say(`BLOCKED ${t.trialId}: ${block}`); continue; }
     const caption = loadCaption(run, t.trialId);
     const capture = loadCapture(run, t.angleId);
-    if (!caption || caption.serializedSha256 !== t.captionSha256) throw new Error(`caption for ${t.trialId} missing or differs from the frozen batch`);
+    if (!caption || caption.serializedSha256 !== t.captionSha256 || sha256String(caption.serializedCaption) !== t.captionSha256) throw new Error(`caption for ${t.trialId} missing or differs from the frozen batch`);
     if (!capture) throw new Error(`capture for ${t.trialId} missing`);
     const startImage = isAbsolute(capture.startImagePath) ? capture.startImagePath : run.path(capture.startImagePath);
     if (sha256File(startImage) !== t.startImageSha256) throw new Error(`start image for ${t.trialId} differs from the frozen batch`);
     const input = {
-      trialId: t.trialId, startImagePath: startImage, serializedCaption: caption.serializedCaption, durationSec: protocol.clipDurationSec,
+      trialId: t.trialId, startImagePath: startImage, startImageSha256: t.startImageSha256, serializedCaption: caption.serializedCaption, durationSec: protocol.clipDurationSec,
       ...(t.seed !== undefined ? { seed: t.seed } : {}), settings: protocol.generationSettings,
       ...(protocol.provider.idempotencyKeySupported === true ? { idempotencyKey: randomUUID() } : {}),
     };
@@ -156,7 +161,8 @@ export async function settle(run: Run, opts: RunOptions, a: AttemptRecord, say: 
   if (!id) throw new Error('attempt has no provider job id');
   let rec = a;
   for (;;) {
-    if (Date.now() - startedMs > timeout) {
+    if (Date.now() - startedMs >= timeout) {
+      if (a.provider === 'reactor') throw new Error(`Polling window ended for ${a.trialId}#${a.attemptNumber}. The generation ID is saved. Run the same batch to resume polling.`);
       const c = await opts.provider.cancel(id).catch(() => 'UNKNOWN' as const);
       rec = transition(run, rec, 'TIMED_OUT', { errorCode: 'JOB_TIMEOUT', errorMessage: `cancel result: ${c}; remote job state not confirmed stopped`, completedAt: new Date().toISOString() });
       say(`TIMED_OUT ${rec.trialId}#${rec.attemptNumber} (cancel: ${c})`);
@@ -169,24 +175,30 @@ export async function settle(run: Run, opts: RunOptions, a: AttemptRecord, say: 
       say(`FAILED ${rec.trialId}#${rec.attemptNumber}: ${rec.errorCode}`);
       return rec;
     }
-    await sleep(Math.max(0, p.retryAfterSec !== undefined ? p.retryAfterSec * 1000 : interval));
+    const delay = Math.max(0, p.retryAfterSec !== undefined ? p.retryAfterSec * 1000 : interval);
+    await sleep(Math.min(delay, Math.max(1, timeout - (Date.now() - startedMs))));
   }
   const dir = attemptDir(run, rec.trialId, rec.attemptNumber);
   const dl = await opts.provider.download(id, dir, new AbortController().signal);
   const clipSha = sha256File(dl.clipPath);
   if (run.info.mode !== 'mock' && isMockPlaceholder(dl.clipPath)) throw new Error('mock placeholder clip in a non-mock run');
+  const evidence = (probe?: ReturnType<typeof probeClip>): Partial<AttemptRecord> => ({
+    ...(dl.providerResultPath ? { providerResultPath: relPath(run, dl.providerResultPath) } : {}),
+    ...(dl.lastFramePath ? { lastFramePath: relPath(run, dl.lastFramePath) } : {}),
+    ...(a.provider === 'reactor' && a.sourceMode === 'live' ? { providerIntegrity: verifyReactorEvidence(a, dl, probe) } : {}),
+  });
   let probe;
   try { probe = probeClip(dl.clipPath); } catch (e) {
-    rec = transition(run, rec, 'SUCCEEDED', { clipPath: relPath(run, dl.clipPath), clipSha256: clipSha, accepted: true, completedAt: new Date().toISOString(), latencyMs: Date.now() - startedMs, errorCode: e instanceof ToolUnavailableError ? 'PROBE_TOOL_UNAVAILABLE' : 'PROBE_FAILED', errorMessage: redactString(String(e instanceof Error ? e.message : e)) });
+    rec = transition(run, rec, 'SUCCEEDED', { ...evidence(), clipPath: relPath(run, dl.clipPath), clipSha256: clipSha, accepted: true, completedAt: new Date().toISOString(), latencyMs: Date.now() - startedMs, errorCode: e instanceof ToolUnavailableError ? 'PROBE_TOOL_UNAVAILABLE' : 'PROBE_FAILED', errorMessage: redactString(String(e instanceof Error ? e.message : e)) });
     say(`SUCCEEDED, clip stored, but NOT probed (${rec.errorCode}) ${rec.trialId}#${rec.attemptNumber}`);
     return rec;
   }
   rec = transition(run, rec, 'SUCCEEDED', {
     clipPath: relPath(run, dl.clipPath), clipSha256: clipSha, clipProbe: probe, accepted: true,
-    ...(dl.providerResultPath ? { providerResultPath: relPath(run, dl.providerResultPath) } : {}),
+    ...evidence(probe),
     completedAt: new Date().toISOString(), latencyMs: Date.now() - startedMs,
   });
-  say(`SUCCEEDED ${rec.trialId}#${rec.attemptNumber}: clip stored`);
+  say(`SUCCEEDED ${rec.trialId}#${rec.attemptNumber}: clip stored${rec.providerIntegrity?.status === 'UNKNOWN' ? '; provider evidence is incomplete or inconsistent' : ''}`);
   return rec;
 }
 

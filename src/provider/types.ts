@@ -1,6 +1,7 @@
 export interface GenerationInput {
   trialId: string;
   startImagePath: string;
+  startImageSha256?: string;
   serializedCaption: string;
   durationSec: number;
   seed?: number;
@@ -34,7 +35,7 @@ export interface WorldModelProvider {
   /** The only job-creating call. The runner writes SUBMITTING before it. */
   submit(prepared: unknown, signal: AbortSignal): Promise<{ providerJobId: string }>;
   poll(providerJobId: string, signal: AbortSignal): Promise<{ status: PollStatus; retryAfterSec?: number; errorCode?: string; errorMessage?: string }>;
-  download(providerJobId: string, destDir: string, signal: AbortSignal): Promise<{ clipPath: string; providerResultPath?: string }>;
+  download(providerJobId: string, destDir: string, signal: AbortSignal): Promise<{ clipPath: string; providerResultPath?: string; lastFramePath?: string }>;
   lookup?(hint: { idempotencyKey?: string; submittedAfter: string }): Promise<string | null>;
   cancel(providerJobId: string): Promise<'CANCELLED' | 'NOT_SUPPORTED' | 'UNKNOWN'>;
 }

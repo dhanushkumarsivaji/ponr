@@ -23,7 +23,7 @@ export interface CompareInput {
   captureValid: boolean;
   inputMatchesFrozenBatch: boolean;
   attemptsCounted: number;
-  accepted: null | { attemptNumber: number; sourceMode: SourceMode; clipDecodable: boolean; provenanceFlags: string[] };
+  accepted: null | { attemptNumber: number; sourceMode: SourceMode; clipDecodable: boolean; providerIntegrityUnknown?: boolean; provenanceFlags: string[] };
   startState: 'PRESERVED' | 'NOT_PRESERVED' | 'UNCERTAIN' | 'NOT_MEASURED';
   startStateReasons: string[];
   review: HumanReview | null;
@@ -45,6 +45,7 @@ export function assessValidity(i: CompareInput): Validation {
   if (i.review && i.review.conditionFlags.length > 0) {
     return { validity: 'INVALID', cls: 'CONDITION_BROKEN_DURING_CLIP', reasons: [...i.review.conditionFlags] };
   }
+  if (i.accepted.providerIntegrityUnknown) return { validity: 'UNKNOWN', cls: 'INSUFFICIENT_EVIDENCE', reasons: ['PROVIDER_INTEGRITY_UNVERIFIED'] };
   if (i.startState === 'NOT_MEASURED') return { validity: 'UNKNOWN', cls: 'INSUFFICIENT_EVIDENCE', reasons: ['START_STATE_NOT_MEASURED'] };
   if (i.startState === 'UNCERTAIN') return { validity: 'UNKNOWN', cls: 'INSUFFICIENT_EVIDENCE', reasons: ['START_STATE_UNCERTAIN', ...i.startStateReasons] };
   if (!i.review) return { validity: 'UNKNOWN', cls: 'INSUFFICIENT_EVIDENCE', reasons: ['REVIEW_MISSING'] };
