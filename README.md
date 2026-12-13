@@ -2,15 +2,38 @@
 
 **Physics-Grounded Reasoning for World Models. Measure. Reason. Simulate. Verify.**
 
-A pilot experiment and developer toolkit. Not a benchmark, not a safety tool. It asks whether a video world model (FastPAN2 on Reactor) renders a physically specified outcome for a box tipping about its bottom edge, under four caption conditions, and keeps an auditable evidence trail.
+A physics-grounded reasoning and verification toolkit for video world models. PONR uses analytical mechanics to guide FastPAN2 on Reactor and checks whether the generated videos preserve the physical starting conditions and reach the expected outcome. This is an exploratory experiment, not a model-wide benchmark or safety tool.
 
-> **Status:** the harness, physics oracle, evidence ledger, reports and dashboard are implemented and tested **with mock data only**. No live FastPAN2 call has ever been made, no physical capture exists, and the Reactor adapter is gated until a human verifies `docs/PROVIDER_NOTES.md`. See `docs/HACKATHON_READINESS_REPORT.md`.
+## Live experiment — judge demo
 
-No Git: this project is not under version control and must not be (`CLAUDE.md` rule 10).
+**[View the interactive experiment report](https://courageous-muffin-5c41f0.netlify.app/)** — six generated videos, captions, frame strips and evaluation results. No installation or API key is required to view the hosted report.
 
-## Quick start (Windows, Node 22+)
+We used synthetic starting images of a uniform 14 × 23.5 cm rectangular box with a critical tipping angle of 30.784°. Two starting angles (15.784° and 45.784°) were tested using OPEN (outcome withheld), REASONER (LLM prediction) and GROUNDED (analytical prediction), with one seed and one generation per cell.
 
-```powershell
+| Caption strategy | A1: 15.784° (expected RECOVER) | A4: 45.784° (expected TOPPLE) |
+|---|---|---|
+| OPEN | STAYS_TILTED — invalid initial state | TOPPLE — valid, consistent |
+| REASONER | TOPPLE — invalid initial state | TOPPLE — valid, consistent; apparent deformation flagged |
+| GROUNDED | RECOVER — invalid initial state | TOPPLE — valid, consistent |
+
+- Live FastPAN2 generations completed: **6 of 6**.
+- Initial-state validity: **3 of 6**; all three invalid trials failed the early-frame motion check.
+- Final-outcome agreement among valid trials: **3 of 3**.
+- Reasoner caption predictions correct: **2 of 2**.
+- Physical anomaly flagged: **1 of 3 valid trials**.
+- Run validation: **PASS**; evidence export verified (158 files) and secret scan clean.
+
+**Key finding:** correct reasoning and a correct final outcome do not guarantee preserved initial conditions. GROUNDED matched both expected endings, but all three strategies had one valid and one invalid trial. No improvement in physical validity was demonstrated.
+
+**Limitations:** synthetic inputs, two angles, one seed, human measurements and AI-assisted reference-label-withheld self-review (not independent or fully blind). The oracle assumes a rigid uniform box, fixed pivot and release from rest. Early-frame classification cannot distinguish all generation artifacts from physics errors. The production caption token budget was not verified. These findings do not establish real-world or model-wide reliability. The freeze and authorization records contain a partner-name placeholder; the approval identity requires separate confirmation without altering the frozen evidence.
+
+Run ID: `synthetic-exploratory-a1-a4` · [Experiment procedure](docs/SYNTHETIC_EXPLORATORY_RUN.md) · [Architecture](docs/ARCHITECTURE.md).
+
+The live artifacts are intentionally excluded from Git. The hosted report is a static viewing copy, while the verified evidence export is maintained separately. Earlier mock-only readiness documents are historical, not the current live-run status.
+
+## Quick start (Node 22+)
+
+```bash
 npm install                       # public npmjs via the project .npmrc
 npm run typecheck
 npm test                          # 80+ tests, no network
